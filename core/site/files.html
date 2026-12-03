@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>livedrop files</title>
+<style>
+  :root { --bg:#f7f5f0; --ink:#1d1d1b; --muted:#5f5d57; --line:#ddd8cc; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151513; --ink:#efece4; --muted:#a6a39b; --line:#33322e; --card:#1f1f1c; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:32px 16px; }
+  a { color:inherit; } .back { color:var(--muted); text-decoration:none; }
+  .note { color:var(--muted); font-size:14px; }
+  #search { width:100%; box-sizing:border-box; font:inherit; padding:8px 10px;
+            border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; }
+  #crumbs { margin:16px 0 8px; color:var(--muted); }
+  #crumbs a { text-decoration:none; }
+  ul { list-style:none; padding:0; margin:0; }
+  li { display:flex; align-items:center; gap:8px; padding:10px 4px; border-bottom:1px solid var(--line); }
+  li a { flex:1; text-decoration:none; overflow-wrap:anywhere; }   /* big tap targets */
+  .meta { color:var(--muted); font-size:13px; white-space:nowrap; }
+  .flag { font-size:13px; color:var(--muted); background:none;
+          border:1px solid var(--line); border-radius:4px; cursor:pointer; }
+  li a.save { flex:none; font-size:13px; padding:1px 8px; border:1px solid var(--line); border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="/">&larr; livedrop</a>
+  <h1>Files</h1>
+  <p class="note">Tap a name to open it, or <b>save</b> to keep a copy on this
+    device. On iPhone, saving works in Safari: if this page opened by itself
+    after joining the Wi-Fi, open <b>livedrop.lan</b> in Safari.</p>
+  <input id="search" type="search" placeholder="Search all files by name">
+  <div id="crumbs"></div>
+  <ul id="list"></ul>
+  <p class="note">New uploads land in <a href="#/uploads">uploads</a>, newest
+    first. 3 flags withdraw a file; every withdrawal is in the
+    <a href="/board.html">moderation log</a>.</p>
+  <script>
+    // The current folder lives in the address after '#', e.g. #/music/live.
+    // That makes the phone's Back button and shared links work, with no
+    // page reloads and no extra server routes.
+    const folderFromHash = () => decodeURIComponent(location.hash.replace(/^#\/?/, ''));
+    const toHash = p => '#/' + p.split('/').map(encodeURIComponent).join('/');
+
+    function human(n) {
+      const u = ['B','KB','MB','GB']; let i = 0;
+      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return (i ? n.toFixed(1) : n) + ' ' + u[i];
+    }
+
+    // Breadcrumbs: Media › music › live, each part clickable
+    function crumbs(dir, query) {
+      const el = document.getElementById('crumbs');
+      el.replaceChildren();
+      const add = (text, href) => {
+        const a = document.createElement(href ? 'a' : 'span');
+        a.textContent = text; if (href) a.href = href; el.append(a);
+      };
+      if (query) { add('Media', '#/'); el.append(' › search: '); add(query); return; }
+      add('Media', '#/');
+      let acc = '';
+      for (const part of dir ? dir.split('/') : []) {
+        acc = acc ? acc + '/' + part : part;
+        el.append(' › '); add(part, toHash(acc));
+      }
+    }
+
+    function row(label, href, meta) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = href; a.textContent = label;        // text only, never HTML (XSS)
+      const m = document.createElement('span');
+      m.className = 'meta'; m.textContent = meta;
+      li.append(a, m);
+      return li;
+    }
+
+    // "save" asks the server to send the file as a download (?save=1 makes
+    // Caddy add Content-Disposition: attachment), so it lands in the phone's
+    // Downloads or Files app instead of opening in the browser.
+    function saveLink(href, name) {
+      const a = document.createElement('a');
+      a.className = 'save'; a.textContent = 'save';
+      a.href = href + '?save=1'; a.setAttribute('download', name.split('/').pop());
+      return a;
+    }
+
+    function flagButton(f) {
+      const b = document.createElement('button');
+      b.className = 'flag'; b.textContent = 'flag';
+      b.onclick = async () => {
+        const res = await fetch('/board/api/files/flag', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: f.path })
+        });
+        b.textContent = res.ok ? 'flagged' : 'error'; b.disabled = true; load();
+      };
+      return b;
+    }
+
+    async function load() {
+      const q = document.getElementById('search').value.trim();
+      const dir = folderFromHash();
+      const api = q ? '/board/api/files?q=' + encodeURIComponent(q)
+                    : '/board/api/files?dir=' + encodeURIComponent(dir);
+      const res = await fetch(api);
+      const ul = document.getElementById('list');
+      ul.replaceChildren();
+      if (!res.ok) { ul.innerHTML = '<li>Folder not found.</li>'; return; }
+      const data = await res.json();
+      crumbs(data.dir, data.query);
+
+      // At the top of media: the Kiwix download page (library collections
+      // and the Android app, to take home)
+      if (!q && !dir)
+        ul.append(row('📚 kiwix download', '/collections.html', 'take the library home'));
+      for (const d of data.folders)
+        ul.append(row('📁 ' + d.name, toHash(d.path), d.count + ' item' + (d.count === 1 ? '' : 's')));
+      for (const f of data.files) {
+        const href = '/media/' + f.path.split('/').map(encodeURIComponent).join('/');
+        const li = row(f.name, href,
+                       human(f.size) + (f.flags ? ' · ' + f.flags + ' flag' + (f.flags > 1 ? 's' : '') : ''));
+        li.append(saveLink(href, f.path), flagButton(f));
+        ul.append(li);
+      }
+      if (!data.folders.length && !data.files.length)
+        ul.innerHTML = '<li>' + (q ? 'No matches.' : 'Empty folder.') + '</li>';
+    }
+
+    // Search waits until typing pauses (300 ms) instead of asking the
+    // server on every keystroke: a pattern called "debouncing".
+    let timer;
+    document.getElementById('search').oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
+    window.onhashchange = () => { document.getElementById('search').value = ''; load(); };
+    load();
+  </script>
+</main>
+</body>
+</html>

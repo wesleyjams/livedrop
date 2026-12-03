@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# =====================================================================
+# livedrop setup: one command for everything.
+#
+#   ./setup                      a menu of everything below
+#   ./setup content              choose library collections and a map
+#   ./setup install              turn this machine into a node
+#   ./setup install --dry-run    show every change install would make
+#   ./setup check                is this node healthy?
+#   ./setup drive PATH           copy livedrop and its content onto a USB drive
+#   ./setup update-stick PATH    make a USB update stick (add --with-content)
+#   ./setup handsoff PATH        make a plug-in-and-walk-away install stick
+#   ./setup offline              download packages so installs need no internet
+#
+# 'content', 'drive' and 'update-stick' run on any Mac or Linux computer.
+# 'install' and 'check' run on the machine that becomes the node.
+# If this says "permission denied", run it as:  bash setup
+# =====================================================================
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+usage() { sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; }
+
+# Re-run a script as root, keeping livedrop's settings
+as_root() {
+  if [ "$(id -u)" = 0 ] || [ -n "${DRY_RUN:-}" ]; then bash "$@"
+  else exec sudo --preserve-env=DRY_RUN,NODE_IP,POOL,LIVEDROP_DIR,ASSUME_DEFAULTS,MODE,IFACE bash "$@"; fi
+}
+
+need_linux() {
+  [ "$(uname -s)" = Linux ] && return
+  echo "'./setup $1' runs on the machine that becomes the node (Ubuntu Server 24.04)."
+  echo "On this computer: './setup content' chooses content, './setup drive PATH' makes a USB drive."
+  exit 1
+}
+
+main() {
+  local cmd="${1:-menu}"; shift || true
+  case "$cmd" in
+    content)
+      command -v python3 >/dev/null || { echo "Python 3 is needed (macOS: xcode-select --install; Ubuntu: sudo apt install python3)."; exit 1; }
+      # On a node, content goes straight into /srv/library, which needs root
+      if [ -f /etc/default/livedrop ] && [ "$(id -u)" != 0 ]; then exec sudo python3 "$ROOT/scripts/content.py" "$@"; fi
+      exec python3 "$ROOT/scripts/content.py" "$@" ;;
+    install)
+      need_linux install
+      [ "${1:-}" = --dry-run ] && export DRY_RUN=1
+      as_root "$ROOT/scripts/install.sh" ;;
+    check)        need_linux check; as_root "$ROOT/scripts/check.sh" ;;
+    drive)        bash "$ROOT/scripts/make-kit.sh" "$@" ;;
+    update-stick) bash "$ROOT/usb-update/make-update.sh" "$@" ;;
+    handsoff)     bash "$ROOT/scripts/make-handsoff.sh" "$@" ;;
+    offline)      need_linux offline; bash "$ROOT/scripts/prepare-offline.sh" "$@" ;;
+    help|-h|--help) usage ;;
+    menu)         menu ;;
+    *) echo "Unknown command: $cmd"; echo; usage; exit 1 ;;
+  esac
+}
+
+menu() {
+  echo "livedrop setup"
+  echo
+  echo "  1) Choose content: library collections and a map"
+  echo "  2) Turn this machine into a node"
+  echo "  3) Check this node"
+  echo "  4) Copy livedrop onto a USB drive"
+  echo "  5) Make a USB update stick"
+  echo "  6) Something else (show all commands)"
+  echo
+  read -r -p "Choose 1-6: " c
+  case "$c" in
+    1) main content ;;
+    2) main install ;;
+    3) main check ;;
+    4) read -r -p "Path to the drive (for example /Volumes/MYDRIVE): " d; main drive "$d" ;;
+    5) read -r -p "Path to the stick named LDUPDATE (for example /Volumes/LDUPDATE): " d
+       read -r -p "Include the content folder too? (y/n) [n] " w
+       if [ "$w" = y ]; then main update-stick "$d" --with-content; else main update-stick "$d"; fi ;;
+    *) usage ;;
+  esac
+}
+
+main "$@"

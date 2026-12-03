@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>livedrop map</title>
+<!-- Everything loads from the node: no internet needed. -->
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/pmtiles.js"></script>
+<script src="vendor/basemaps.js"></script>
+<style>
+  html, body, #map { margin:0; height:100%; }
+  body { font:16px/1.5 system-ui, sans-serif; color:#1d1d1b; }
+  .chip { position:absolute; top:10px; z-index:1; background:#fff; color:#1d1d1b; border:0;
+          padding:6px 12px; border-radius:8px; text-decoration:none; font:inherit; cursor:pointer;
+          box-shadow:0 1px 4px rgba(0,0,0,.25); }
+  #back { left:10px; }
+  #pin { left:120px; }
+  #pin[aria-pressed="true"] { background:#2f6f5e; color:#fff; }
+  #hint { position:absolute; top:56px; left:10px; z-index:1; background:#fff; padding:6px 10px;
+          border-radius:8px; box-shadow:0 1px 4px rgba(0,0,0,.25); font-size:14px; }
+  #panel { position:absolute; left:10px; right:10px; bottom:10px; z-index:2; max-width:480px; margin:0 auto;
+           background:#fff; border-radius:10px; padding:12px; box-shadow:0 2px 10px rgba(0,0,0,.3); }
+  #panel textarea, #panel select, #panel input { font:inherit; width:100%; box-sizing:border-box; margin:4px 0; }
+  .badge { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#5f5d57; margin-right:6px; }
+  .pop a { color:#2f6f5e; }
+  #msg { display:none; max-width:560px; margin:80px auto; padding:0 16px; }
+</style>
+</head>
+<body>
+<a id="back" class="chip" href="/">&larr; livedrop</a>
+<button id="pin" class="chip" aria-pressed="false" hidden>Pin a post</button>
+<div id="hint" hidden>Tap the map where the pin goes.</div>
+<form id="panel" hidden>
+  <strong>Pin a post here</strong>
+  <select id="type" aria-label="Kind of post">
+    <option value="note">Note</option><option value="need">Need</option><option value="offer">Offer</option>
+    <option value="event">Event</option><option value="notice">Notice</option>
+  </select>
+  <input type="date" id="date" hidden aria-label="Event date">
+  <textarea id="text" rows="3" maxlength="280" placeholder="What's here? (280 characters)" required></textarea>
+  <p style="font-size:13px;color:#5f5d57;margin:4px 0">Pins are public. Places, not people's homes.</p>
+  <button>Post</button> <button type="button" id="cancel">Cancel</button> <span id="pmsg"></span>
+</form>
+<div id="map"></div>
+<div id="msg">
+  <h1>No map yet</h1>
+  <p>An organizer can add one with <code>./setup content map "PLACE"</code>
+     (see <a href="/docs/2-choose-content.md">the content guide</a>). It lives at
+     <code>/srv/library/map/area.pmtiles</code>.</p>
+</div>
+<script>
+  // The map file sits on the library drive; Caddy serves it at /maptiles/.
+  const MAP_FILE = location.origin + "/maptiles/area.pmtiles";
+  const params = new URLSearchParams(location.search);
+
+  // Teach MapLibre to read "pmtiles://" URLs (one file, fetched piece by piece).
+  const protocol = new pmtiles.Protocol();
+  maplibregl.addProtocol("pmtiles", protocol.tile);
+
+  fetch(MAP_FILE, { method: "HEAD" }).then(function (r) {
+    if (!r.ok) throw new Error("missing");
+    const map = new maplibregl.Map({
+      container: "map",
+      style: {
+        version: 8,
+        glyphs: location.origin + "/map/assets/fonts/{fontstack}/{range}.pbf",
+        sprite: location.origin + "/map/assets/sprites/light",
+        sources: {
+          protomaps: {
+            type: "vector",
+            url: "pmtiles://" + MAP_FILE,
+            attribution: "© OpenStreetMap contributors, Protomaps"
+          }
+        },
+        layers: basemaps.layers("protomaps", basemaps.namedFlavor("light"), { lang: "en" })
+      }
+    });
+    map.addControl(new maplibregl.NavigationControl());
+    // Start the view on the area inside the map file.
+    new pmtiles.PMTiles(MAP_FILE).getHeader().then(function (h) {
+      if (!params.get("post")) {
+        map.fitBounds([[h.minLon, h.minLat], [h.maxLon, h.maxLat]], { padding: 20, animate: false });
+      }
+    });
+    pins(map);
+  }).catch(function () {
+    document.getElementById("map").style.display = "none";
+    document.getElementById("msg").style.display = "block";
+  });
+
+  // ---- Pins: board posts that carry a place ----
+  let markers = [];
+  async function loadPins(map) {
+    const res = await fetch("/board/api/posts");
+    const posts = (await res.json()).filter(function (p) { return p.place && !p.hidden; });
+    markers.forEach(function (m) { m.remove(); });
+    markers = posts.map(function (p) {
+      // The popup is built from text nodes only, so a post can't run code (XSS)
+      const box = document.createElement("div");
+      box.className = "pop";
+      const badge = document.createElement("span");
+      badge.className = "badge"; badge.textContent = p.type || "note";
+      const text = document.createElement("div");
+      text.textContent = p.text;
+      const link = document.createElement("a");
+      link.href = "/board.html#post-" + p.id; link.textContent = "Open in comms (replies, flag)";
+      box.append(badge, text);
+      if (p.when) { const w = document.createElement("div"); w.textContent = "When: " + p.when.replace("T", " "); box.append(w); }
+      box.append(link);
+      const m = new maplibregl.Marker({ color: p.type === "need" ? "#c46b3b" : p.type === "offer" ? "#2f6f5e" : p.type === "event" ? "#5b6fc4" : "#555" })
+        .setLngLat([p.place.lon, p.place.lat])
+        .setPopup(new maplibregl.Popup({ offset: 24 }).setDOMContent(box))
+        .addTo(map);
+      m.postId = p.id;
+      return m;
+    });
+    // Arriving from a post's "See it on the map" link: go to that pin
+    const want = Number(params.get("post"));
+    const m = markers.find(function (x) { return x.postId === want; });
+    if (m) { map.jumpTo({ center: m.getLngLat(), zoom: 15 }); m.togglePopup(); }
+  }
+
+  // ---- Pinning a new post ----
+  function pins(map) {
+    const btn = document.getElementById("pin"), hint = document.getElementById("hint");
+    const panel = document.getElementById("panel"), type = document.getElementById("type");
+    let picking = false, spot = null, temp = null;
+    btn.hidden = false;
+    function setPicking(on) {
+      picking = on;
+      btn.setAttribute("aria-pressed", on);
+      hint.hidden = !on;
+      if (!on) { panel.hidden = true; if (temp) { temp.remove(); temp = null; } }
+    }
+    btn.onclick = function () { setPicking(!picking); };
+    type.onchange = function () { document.getElementById("date").hidden = type.value !== "event"; };
+    map.on("click", function (e) {
+      if (!picking) return;
+      spot = e.lngLat;
+      if (temp) temp.remove();
+      temp = new maplibregl.Marker({ color: "#2f6f5e" }).setLngLat(spot).addTo(map);
+      hint.hidden = true;
+      panel.hidden = false;
+      document.getElementById("text").focus();
+    });
+    document.getElementById("cancel").onclick = function () { setPicking(false); };
+    panel.onsubmit = async function (e) {
+      e.preventDefault();
+      const data = { text: document.getElementById("text").value, type: type.value,
+                     place: { lat: spot.lat, lon: spot.lng } };
+      if (type.value === "event") data.when = document.getElementById("date").value;
+      const res = await fetch("/board/api/posts", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      if (!res.ok) { document.getElementById("pmsg").textContent = await res.text(); return; }
+      document.getElementById("text").value = "";
+      setPicking(false);
+      loadPins(map);
+    };
+    loadPins(map);
+    if (params.get("pin")) setPicking(true);        // arriving from comms' "pin a post"
+  }
+</script>
+</body>
+</html>

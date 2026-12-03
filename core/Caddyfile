@@ -1,0 +1,102 @@
+# =====================================================================
+# livedrop front door (Caddy)
+# =====================================================================
+# Every visitor request arrives here first, and Caddy decides where it
+# goes based on the URL path. Plain HTTP (no padlock): nothing here is
+# a login, so there is nothing secret to protect in transit.
+#
+#   reverse_proxy  = forward the request to another container
+#   file_server    = Caddy answers itself with a file from disk
+#   handle         keeps the full path (/library/x stays /library/x)
+#   handle_path    strips the matched prefix (/media/song.mp3 -> song.mp3)
+#
+# {$NODE_IP} and {$NODE_HOSTNAME} come from .env (see docker-compose.yml),
+# so the same Caddyfile works on every node and survives USB updates.
+# =====================================================================
+
+:80 {
+    encode gzip                    # compress replies, so pages load faster
+
+    # Captive portal: with wildcard DNS (net/dnsmasq-livedrop.conf), every
+    # name a phone looks up points here. Its "is there internet?" check
+    # expects a specific answer; a redirect is unexpected, so the phone
+    # opens the welcome page by itself. The node's own names pass through.
+    @foreign not host livedrop.lan {$NODE_HOSTNAME:livedrop}.local {$NODE_IP:192.168.2.250}
+    redir @foreign http://livedrop.lan/ 302
+
+    # The library: everything under /library goes to Kiwix
+    handle /library* {
+        reverse_proxy kiwix:8080
+    }
+
+    # Board, flags, log and file list: the pages call /board/api/...
+    handle /board/api/* {
+        reverse_proxy board:3000
+    }
+
+    # Upload inbox: copyparty knows it lives at /share (--rp-loc)
+    handle /share* {
+        reverse_proxy copyparty:3923
+    }
+
+    # Public files: a clickable folder listing; phones play
+    # music and video straight from it. Adding ?save=1 to a file's
+    # address (the files page's "save" button) sends it as a download
+    # instead, so it lands in the phone's Downloads or Files app.
+    handle_path /media/* {
+        root * /srv/media
+        @save query save=1
+        header @save Content-Disposition attachment
+        file_server browse
+    }
+
+    # Kiwix download: every .zim collection, offered as a download for the
+    # free Kiwix app (site/collections.html, linked from the top of media).
+    # Big files: one download can slow the node for everyone else. To switch
+    # this off, delete this block and the "kiwix download" row in files.html.
+    redir /collections /collections/
+    handle_path /collections/* {
+        root * /srv/zim
+        @zim path *.zim
+        header @zim Content-Disposition attachment
+        file_server browse
+    }
+
+    # The Kiwix app for Android, for visitors who don't have it yet (the
+    # kiwix download page links here). Its own read-only folder, apart from
+    # uploads, so nobody can swap in a fake installer.
+    redir /apps /apps/
+    handle_path /apps/* {
+        root * /srv/apps
+        @apk path *.apk
+        header @apk Content-Type application/vnd.android.package-archive
+        header @apk Content-Disposition attachment
+        file_server browse
+    }
+
+    # Map data: the .pmtiles file. The map page asks for small byte
+    # ranges of it, which file_server supports out of the box.
+    handle_path /maptiles/* {
+        root * /srv/maptiles
+        file_server
+    }
+
+    # This project's docs, as plain text: how the node works and how to
+    # build another one. Every node carries the instructions for the next.
+    redir /docs /docs/
+    handle_path /docs/* {
+        root * /srv/docs
+        header *.md Content-Type "text/plain; charset=utf-8"
+        file_server browse
+    }
+
+    # Everything else: welcome page, board page, files page, map page
+    handle {
+        root * /srv/site
+        templates /board.html      # board.html runs through the template
+                                   # engine, which pastes board.md into it.
+                                   # Keep double curly braces out of
+                                   # board.html except the include line.
+        file_server
+    }
+}

@@ -1,0 +1,98 @@
+# =====================================================================
+# livedrop: the service stack (the same file on every machine)
+# =====================================================================
+# Four containers, each with one job:
+#   caddy     = the front door. The ONLY container reachable from the
+#               network (port 80). Serves pages, shared files, the map
+#               and the docs, and forwards everything else.
+#   kiwix     = the library: .zim collections (Wikipedia, guides, books)
+#   board     = notice board posts, flags, the public log, the file list,
+#               and publishing finished uploads into media
+#   copyparty = the upload inbox: visitors can send files but not browse it
+#
+# Folders on this machine (made by scripts/install.sh):
+#   /srv/library/zim    .zim files for Kiwix
+#   /srv/library/map    area.pmtiles, the local map
+#   /srv/drop/media     public files; visitor uploads land in media/uploads
+#   /srv/drop/uploads   the inbox; finished uploads move to media about a
+#                       minute later (see board/server.js)
+#   /srv/drop/board     posts.json, log.json, fileflags.json
+#   /srv/drop/folded    files withdrawn by 3 community flags (never served)
+#
+# Versions are pinned, so every node runs the same software. To upgrade:
+# change a tag here, test on one node, then ship it on an update stick.
+#
+# .env, next to this file, holds this node's address and name. It is
+# written by install.sh and left alone by USB updates:
+#   NODE_IP=192.168.2.250
+#   NODE_HOSTNAME=livedrop
+#
+# Commands (run in this folder, usually /opt/livedrop):
+#   docker compose up -d          start everything / apply changes
+#   docker compose ps             is everything running?
+#   docker compose logs NAME      what is a container saying?
+#   docker compose restart NAME   restart one container
+# =====================================================================
+
+services:
+
+  caddy:
+    image: caddy:2.11
+    restart: unless-stopped        # restarts after a reboot or crash,
+                                   # unless it was stopped on purpose
+    ports:
+      - 80:80                      # this machine's port 80 -> Caddy.
+                                   # The only open door.
+    environment:                   # read by the Caddyfile ({$NODE_IP})
+      - NODE_IP=${NODE_IP:-192.168.2.250}
+      - NODE_HOSTNAME=${NODE_HOSTNAME:-livedrop}
+    volumes:                       # HOST_FOLDER:CONTAINER_FOLDER[:ro]
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro    # routing rules
+      - ./site:/srv/site:ro                    # welcome, board, files, map pages
+      - ./docs:/srv/docs:ro                    # this project's docs, at /docs
+      - /srv/drop/media:/srv/media:ro          # public files (download only)
+      - /srv/library/map:/srv/maptiles:ro      # map data
+      - /srv/library/zim:/srv/zim:ro           # collections, offered to take home
+      - /srv/library/apps:/srv/apps:ro         # the Kiwix app for Android
+
+  kiwix:
+    image: ghcr.io/kiwix/kiwix-serve:3.8.1
+    restart: unless-stopped
+    # --skipInvalid        skip broken .zim files instead of crashing
+    #                      (a half-downloaded file once took the library down)
+    # --urlRootLocation    serve everything under /library to match Caddy
+    command: --skipInvalid --urlRootLocation=/library '*.zim'
+    volumes:
+      - /srv/library/zim:/data:ro
+
+  board:
+    image: node:22-alpine          # official Node.js image, small Alpine version
+    restart: unless-stopped
+    user: "1000:1000"              # an ordinary user, not root: if this code
+                                   # were ever broken into, the intruder gets
+                                   # no special powers
+    command: node /app/server.js
+    volumes:
+      - ./board/server.js:/app/server.js:ro    # the code, read-only
+      - /srv/drop:/drop                        # the whole drop folder as ONE mount.
+                                               # Moving a file between two separate
+                                               # mounts fails (error EXDEV), even on
+                                               # the same disk.
+    # No 'ports:' on purpose. Only Caddy can reach this container.
+
+  copyparty:
+    image: copyparty/min:1.20.11   # copyparty file server, minimal edition
+    restart: unless-stopped
+    user: "1000:1000"
+    # Flags:
+    #   --rp-loc=/share   it lives behind Caddy at /share
+    #   -v /w::w          share the container folder /w with permission
+    #                     w = write-only: visitors can send files but can't
+    #                     list or download the inbox
+    #   c,sz=1-5g         each file must be 1 byte to 5 GiB
+    #   c,df=2g           refuse uploads when under 2 GiB is free
+    # Finished uploads are published by the board service, not by copyparty.
+    command: --rp-loc=/share -v /w::w:c,sz=1-5g:c,df=2g
+    volumes:
+      - /srv/drop/uploads:/w       # the inbox
+    # No 'ports:' here either. Only reachable through Caddy.

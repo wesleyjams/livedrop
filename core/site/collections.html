@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>livedrop · kiwix download</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#f7f5f0; --ink:#1d1d1b; --muted:#5f5d57; --line:#ddd8cc; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151513; --ink:#efece4; --muted:#a6a39b; --line:#33322e; --card:#1f1f1c; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:32px 16px; }
+  a { color:inherit; } .back { color:var(--muted); text-decoration:none; }
+  .note { color:var(--muted); font-size:14px; }
+  ol { padding-left:20px; } ol li { margin-bottom:6px; }
+  ul { list-style:none; padding:0; margin:16px 0; }
+  ul li { display:flex; align-items:center; gap:8px; padding:10px 4px; border-bottom:1px solid var(--line); }
+  .name { flex:1; overflow-wrap:anywhere; }
+  .meta { color:var(--muted); font-size:13px; white-space:nowrap; }
+  ul li a { font-size:13px; padding:1px 8px; border:1px solid var(--line); border-radius:4px; text-decoration:none; }
+  h2 { font-size:18px; margin-top:28px; }
+  code { font-size:12px; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="/files.html">&larr; media</a>
+  <h1>Kiwix download</h1>
+  <p>Each collection below is one file. Saved to this device, it opens in the
+    free Kiwix app with no internet, wherever you go.</p>
+  <ol>
+    <li>Get the free Kiwix app. <b>Android:</b> it can be saved from this
+      page (<a href="#android">below</a>). <b>iPhone and computers:</b> from
+      the App Store or kiwix.org, before arriving; this network has no internet.</li>
+    <li>Tap <b>save</b>. On iPhone, saving works in Safari: if this page
+      opened by itself after joining the Wi-Fi, open <b>livedrop.lan</b> in Safari.</li>
+    <li>In Kiwix, choose <b>Open file</b> and pick the saved file.</li>
+  </ol>
+  <p class="note">Smallest first. Big files take a while, and slow livedrop
+    down for everyone else while they download.</p>
+  <ul id="list"><li class="note">Loading…</li></ul>
+
+  <section id="android" hidden>
+    <h2>Kiwix for Android</h2>
+    <ul id="app"></ul>
+    <ol>
+      <li>Tap <b>save</b>, then open the file from Downloads.</li>
+      <li>Android asks once whether the browser may install apps ("Install
+        unknown apps"). Allowing it, then <b>Install</b>, adds Kiwix.</li>
+      <li>This is the official app from Kiwix, unchanged. Its fingerprint
+        (SHA-256) is <code id="sha">…</code></li>
+    </ol>
+    <p class="note">Kiwix is free software (GPL-3.0). Its
+      <a id="src" href="/apps/">source code</a> is here too.</p>
+  </section>
+  <script>
+    // Caddy's folder listing answers in JSON when asked to (Accept header),
+    // so this page can show the collections without any extra server code.
+    function human(n) {
+      const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return (i < 2 ? Math.round(n) : n.toFixed(1)) + ' ' + u[i];
+    }
+    // One folder's files, from Caddy's listing
+    async function listing(path) {
+      const res = await fetch(path, { headers: { Accept: 'application/json' } });
+      return (await res.json()).filter(f => !f.is_dir);
+    }
+
+    function saveRow(label, size, href) {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'name'; name.textContent = label;           // text only, never HTML
+      const meta = document.createElement('span');
+      meta.className = 'meta'; meta.textContent = human(size);
+      const a = document.createElement('a');
+      a.href = href; a.setAttribute('download', href.split('/').pop()); a.textContent = 'save';
+      li.append(name, meta, a);
+      return li;
+    }
+
+    // The Android app, if this node carries it (./setup content app)
+    async function loadApp() {
+      try {
+        const files = await listing('/apps/');
+        const apk = files.find(f => f.name.endsWith('.apk'));
+        if (!apk) return;
+        const ver = apk.name.replace('kiwix-android-', '').replace('.apk', '');
+        document.getElementById('app').append(
+          saveRow('Kiwix for Android ' + ver, apk.size, '/apps/' + encodeURIComponent(apk.name)));
+        const src = files.find(f => f.name.endsWith('-source.tar.gz'));
+        if (src) document.getElementById('src').href = '/apps/' + encodeURIComponent(src.name);
+        const sum = await fetch('/apps/' + encodeURIComponent(apk.name) + '.sha256');
+        if (sum.ok) document.getElementById('sha').textContent = (await sum.text()).split(/\s+/)[0];
+        document.getElementById('android').hidden = false;
+      } catch (e) { /* no app on this node: the section stays hidden */ }
+    }
+
+    async function load() {
+      const ul = document.getElementById('list');
+      try {
+        const items = (await listing('/collections/')).filter(f => f.name.endsWith('.zim'));
+        items.sort((a, b) => a.size - b.size);                      // smallest first
+        ul.replaceChildren();
+        if (!items.length) { ul.innerHTML = '<li class="note">No collections on this node yet.</li>'; return; }
+        for (const f of items)
+          ul.append(saveRow(f.name, f.size, '/collections/' + encodeURIComponent(f.name)));
+      } catch (e) {
+        // Fallback: the plain folder listing works without this page's script
+        ul.innerHTML = '<li><a href="/collections/">Open the list of collections</a></li>';
+      }
+    }
+    load();
+    loadApp();
+  </script>
+</main>
+</body>
+</html>

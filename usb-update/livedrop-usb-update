@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# livedrop-usb-update: apply an update from a USB stick labelled LDUPDATE.
+# A stick can carry the stack (core/: pages, board code, Caddyfile, compose
+# file, docs), content (content/zim and content/map), or both. Made with:
+#   ./setup update-stick /Volumes/LDUPDATE [--with-content]
+#
+# Physical access is the key. Whoever holds the box can already do anything
+# to it, so the stick is the admin credential, and every update is announced
+# in the public moderation log. Checksums still guard against a corrupted
+# or half-copied stick (integrity, not permission).
+#
+# Started by systemd when the stick is plugged in, or by hand:
+#   sudo livedrop-usb-update /dev/sda1
+set -euo pipefail
+DEV="${1:?usage: livedrop-usb-update /dev/sdXN}"
+[ -f /etc/default/livedrop ] && . /etc/default/livedrop   # written by install.sh
+LIVE="${LIVEDROP_DIR:-/home/live/livedrop}"
+LOG="${BOARD_LOG:-/srv/drop/board/log.json}"
+MNT=/mnt/ldupdate
+
+mkdir -p "$MNT"
+mount -o ro "$DEV" "$MNT"              # read-only: the node never writes to the stick
+trap 'umount "$MNT" 2>/dev/null || true' EXIT
+SRC="$MNT/livedrop-update"
+VER="$(cat "$SRC/VERSION" 2>/dev/null || echo unknown)"
+
+[ -f "$SRC/SHA256SUMS" ] && { [ -d "$SRC/core" ] || [ -d "$SRC/content" ]; } \
+  || { echo "Not a livedrop update stick."; exit 1; }
+
+# 1. Integrity: every file must match its fingerprint, or nothing is applied.
+#    (Large libraries take a few minutes to check.)
+(cd "$SRC" && sha256sum --quiet -c SHA256SUMS) || { echo "Checksum mismatch; stick ignored."; exit 1; }
+WHAT=""
+
+if [ -d "$SRC/core" ]; then
+  # The service images named in the new compose file must be on this node
+  # BEFORE anything changes: an offline node can't download them, and half
+  # an update is worse than none. Missing ones are pulled if there's
+  # internet, or loaded from images-ARCH.tar on the stick.
+  ARCH="$(dpkg --print-architecture)"
+  for img in $(awk '/^[[:space:]]+image:/ {print $2}' "$SRC/core/docker-compose.yml"); do
+    docker image inspect "$img" >/dev/null 2>&1 && continue
+    docker pull -q "$img" >/dev/null 2>&1 && continue
+    [ -f "$SRC/images-$ARCH.tar" ] && docker load -i "$SRC/images-$ARCH.tar" >/dev/null && docker image inspect "$img" >/dev/null 2>&1 && continue
+    echo "Service image $img isn't on this node and can't be fetched; nothing applied."
+    echo "Plug the node into the internet once, or make the stick after './setup offline'."
+    exit 1
+  done
+
+  # 2. Keep the running version for rollback:  sudo cp -a $LIVE.prev/. $LIVE/
+  rm -rf "$LIVE.prev"
+  cp -a "$LIVE" "$LIVE.prev"
+  # 3. Apply. Files on the stick replace their counterparts; others stay.
+  #    .env (this node's address) is never replaced. macOS leaves ._* and
+  #    .DS_Store files on USB sticks, so skip those.
+  rsync -rt --exclude '._*' --exclude '.DS_Store' --exclude '.env' "$SRC/core/" "$LIVE/"
+  chown -R 1000:1000 "$LIVE"
+  WHAT="stack"
+fi
+
+if [ -d "$SRC/content" ]; then
+  # New or refreshed library collections and map. Same-named files are replaced.
+  [ -d "$SRC/content/zim" ] && rsync -rt --exclude '._*' --exclude '.gitkeep' "$SRC/content/zim/" /srv/library/zim/
+  [ -d "$SRC/content/map" ] && rsync -rt --exclude '._*' --exclude '.gitkeep' "$SRC/content/map/" /srv/library/map/
+  [ -d "$SRC/content/apps" ] && mkdir -p /srv/library/apps && rsync -rt --exclude '._*' --exclude '.gitkeep' "$SRC/content/apps/" /srv/library/apps/
+  WHAT="${WHAT:+$WHAT and }content"
+fi
+
+# 4. Announce publicly, then restart. The board is stopped while the log
+#    is edited, so the two never write the file at the same time.
+cd "$LIVE"
+docker compose stop board
+python3 - "$LOG" "$VER ($WHAT)" <<'PY'
+import json, sys, datetime
+path, ver = sys.argv[1], sys.argv[2]
+try: log = json.load(open(path))
+except Exception: log = []
+now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+log.insert(0, {"at": now, "action": "updated", "reason": "USB update, version " + ver})
+json.dump(log[:500], open(path, "w"))
+PY
+chown 1000:1000 "$LOG"
+docker compose up -d                  # applies compose changes, starts board
+docker compose restart caddy          # picks up Caddyfile and site changes
+case "$WHAT" in *content*) docker compose restart kiwix;; esac   # picks up new .zim files
+echo "livedrop updated to version $VER. Previous version kept in $LIVE.prev"

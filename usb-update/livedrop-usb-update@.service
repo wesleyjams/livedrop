@@ -1,0 +1,6 @@
+[Unit]
+Description=livedrop USB update from /dev/%i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/livedrop-usb-update /dev/%i

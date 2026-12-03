@@ -1,0 +1,27 @@
+#cloud-config
+# Ubuntu Server 24.04 autoinstall: installs with no questions, then the
+# livedrop installer runs once at first boot. WIPES THE LARGEST DISK.
+# Rendered by scripts/make-handsoff.sh (it fills in the __VALUES__).
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard: {layout: us}
+  identity:
+    hostname: __HOSTNAME__
+    username: live
+    password: "__PASSWORD_HASH__"   # a one-way hash, never the password itself
+  ssh:
+    install-server: __SSH__
+    allow-pw: false
+  storage:
+    layout:
+      name: direct                 # whole disk, no questions
+  late-commands:
+    # Copy the kit from this USB stick into the new system. A Ventoy stick's
+    # data partition is labelled "Ventoy"; a plain stick can be labelled LIVEDROP.
+    - mkdir -p /mnt/kitusb
+    - mount -o ro LABEL=Ventoy /mnt/kitusb || mount -o ro LABEL=LIVEDROP /mnt/kitusb
+    - cp -a /mnt/kitusb/livedrop-kit /target/opt/livedrop-kit
+    - umount /mnt/kitusb
+    - cp /target/opt/livedrop-kit/handsoff/livedrop-firstboot.service /target/etc/systemd/system/
+    - curtin in-target -- systemctl enable livedrop-firstboot.service

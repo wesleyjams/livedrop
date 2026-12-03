@@ -1,0 +1,24 @@
+# Ready-made sets for './setup content'. One collection per line:
+#   set         collection name (newest version is fetched)   what it is
+# Each set includes everything in the sets above it.
+# Sizes (with a city map): starter about 2 GB, reference about 11 GB,
+# everything about 28 GB. './setup content sets' shows the list.
+
+starter     permacomputing.net_en_all            Permacomputing: durable, low-power computing
+starter     wikiciv_en_all_maxi                  Wikiciv: rebuilding technology step by step
+starter     restarters_en_all_maxi               Restarters wiki: repairing electronics
+starter     usda-2015_en                         USDA food and nutrition guide
+starter     zimgit-water_en                      Finding and treating water
+starter     foss.cooking_en_all                  Cooking
+starter     zimgit-knots_en                      Knots
+starter     irp.fas.org_en_military-medicine     Field first aid and medicine
+starter     openwrt.org_en_all                   OpenWrt docs: building networks from routers
+starter     zimgit-post-disaster_en              Post-disaster guides
+reference   medlineplus.gov_en_all               MedlinePlus: health information for patients
+reference   ready.gov_en_all                     Ready.gov: emergency preparedness
+reference   mdwiki_en_all_maxi                   WikiProjectMed: medical articles for clinicians
+reference   ifixit_en_all                        iFixit: repair guides
+everything  privacydefence.org_en_opsecbible     Privacy and security guide
+everything  canadian-prepper_en_winterprepping   Winter preparedness
+everything  trueprepper.com_en_all               Preparedness articles
+everything  wikipedia_en_all_mini                Wikipedia, first section of every article

@@ -1,0 +1,22 @@
+# Your own answers for the installer (copy of node.conf.example)
+node.conf
+
+# Downloaded content: big files, fetched with ./setup content
+content/zim/*
+content/map/*
+!content/zim/.gitkeep
+!content/map/.gitkeep
+content/apps/*
+!content/apps/.gitkeep
+content/.tools/
+*.part
+
+# Offline bundles: made by ./setup offline
+offline/
+
+# macOS litter
+.DS_Store
+._*
+
+# Python cache
+__pycache__/

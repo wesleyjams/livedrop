@@ -1,0 +1,4 @@
+# When a drive labelled LDUPDATE is plugged in, ask systemd to run the
+# updater. udev itself should only notice devices; long jobs belong to
+# systemd, which udev would otherwise kill after a few seconds.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="LDUPDATE", TAG+="systemd", ENV{SYSTEMD_WANTS}+="livedrop-usb-update@%k.service"

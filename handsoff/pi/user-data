@@ -1,0 +1,19 @@
+#cloud-config
+# Raspberry Pi, Ubuntu Server 24.04 image: replaces the 'user-data' file on
+# the card's boot partition. At first boot it creates the user, copies the
+# kit from a USB stick labelled LIVEDROP, and runs the livedrop installer.
+# Rendered by scripts/make-handsoff.sh (it fills in the __VALUES__).
+hostname: __HOSTNAME__
+users:
+  - name: live
+    groups: [sudo]
+    shell: /bin/bash
+    lock_passwd: false
+    passwd: "__PASSWORD_HASH__"
+ssh_pwauth: false
+runcmd:
+  - mkdir -p /mnt/kitusb
+  - mount -o ro LABEL=LIVEDROP /mnt/kitusb
+  - cp -a /mnt/kitusb/livedrop-kit /opt/livedrop-kit
+  - umount /mnt/kitusb
+  - [ bash, -c, "ASSUME_DEFAULTS=1 bash /opt/livedrop-kit/scripts/install.sh > /var/log/livedrop-install.log 2>&1" ]

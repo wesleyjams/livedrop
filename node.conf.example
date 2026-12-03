@@ -1,0 +1,16 @@
+# node.conf: answers for install.sh, written ahead of time.
+# Copy to node.conf and edit. Any line left out is asked interactively,
+# or takes its default in a hands-off install.
+
+MODE=auto            # wired = router as plain Wi-Fi; ap = this machine's Wi-Fi
+                     # is the network; auto = wired if a wired port exists
+SSID=livedrop        # network name (ap mode)
+COUNTRY=US           # Wi-Fi rules differ by country; required for ap mode
+CHANNEL=6            # 2.4 GHz channel: 1, 6 or 11 overlap least
+NODE_IP=192.168.2.250
+POOL=192.168.2.10,192.168.2.200
+DRIVES=n             # y = content on drives labelled 'library' and 'drop'
+ISOLATED=y           # wired mode: the port goes ONLY to a router with DHCP off
+SSH=n                # remote login. Keyless nodes are updated by USB instead.
+START_NOW=y          # switch the network on at the end (hands-off: yes)
+HOSTNAME=livedrop

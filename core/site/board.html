@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>livedrop comms</title>
+<style>
+  :root { --bg:#f7f5f0; --ink:#1d1d1b; --muted:#5f5d57; --line:#ddd8cc; --card:#fff; --accent:#2f6f5e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151513; --ink:#efece4; --muted:#a6a39b; --line:#33322e; --card:#1f1f1c; --accent:#7cc3ad; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:32px 16px; }
+  a { color:inherit; }
+  h2 { margin-top:28px; padding-bottom:4px; border-bottom:1px solid var(--line); font-size:20px; }
+  .back { color:var(--muted); text-decoration:none; }
+  .note, .meta { color:var(--muted); font-size:14px; }
+  input, select, textarea { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line);
+                            border-radius:6px; padding:6px 8px; box-sizing:border-box; }
+  textarea, .wide { width:100%; }
+  button { font:inherit; cursor:pointer; }
+  ul { list-style:none; padding:0; margin:0; }
+  #posts > li, #checkins li { padding:12px 0; border-bottom:1px solid var(--line); }
+  .badge { display:inline-block; font-size:12px; padding:0 6px; margin-right:6px; border-radius:4px;
+           border:1px solid var(--line); color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .badge.need { border-color:#c46b3b; color:#c46b3b; } .badge.offer { border-color:var(--accent); color:var(--accent); }
+  .badge.event { border-color:#5b6fc4; color:#5b6fc4; } .badge.notice { border-color:var(--ink); color:var(--ink); }
+  .new { font-size:12px; color:var(--accent); font-weight:600; margin-left:6px; }
+  .small { margin-left:8px; font-size:13px; color:var(--muted); background:none;
+           border:1px solid var(--line); border-radius:4px; }
+  .replies { margin:8px 0 0 16px; border-left:2px solid var(--line); padding-left:10px; }
+  .replies li { padding:4px 0; font-size:15px; }
+  details.folded summary { color:var(--muted); cursor:pointer; }
+  #filters button { margin:8px 6px 8px 0; background:none; border:1px solid var(--line); border-radius:14px;
+                    padding:2px 10px; font-size:14px; color:var(--muted); }
+  #filters button[aria-pressed="true"] { color:var(--ink); border-color:var(--ink); }
+  #newbar { width:100%; margin:8px 0; padding:8px; border:1px solid var(--accent); color:var(--accent);
+            background:none; border-radius:6px; }
+  #events li { padding:4px 0; }
+  #log li { color:var(--muted); font-size:14px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="/">&larr; livedrop</a>
+  <h1>Comms</h1>
+  {{markdown (include "/board.md")}}
+
+  <!-- ============================================================
+       Everything below talks to the board service at /board/api/...
+       Organizer notices above come from board.md; the rest comes from
+       visitors. NOTE: this file runs through Caddy's template engine,
+       so never put two opening curly braces next to each other
+       anywhere else in it.
+       ============================================================ -->
+
+  <!-- Events with a date from today on, soonest first -->
+  <section id="upcoming" hidden>
+    <h2>Coming up</h2>
+    <ul id="events"></ul>
+  </section>
+
+  <h2>Check in</h2>
+  <p class="note">Let people know how you are. Check-ins disappear after 3 days.
+    Anyone can type any name, so treat them as messages, not proof.</p>
+  <form id="cf">
+    <div class="row">
+      <input id="cname" maxlength="40" placeholder="First name" required style="flex:1;min-width:120px">
+      <input id="cstatus" maxlength="140" placeholder="For example: safe at the library" required style="flex:3;min-width:180px">
+      <button>Check in</button>
+    </div>
+    <span id="cmsg" class="note"></span>
+  </form>
+  <ul id="checkins"></ul>
+
+  <h2>Posts</h2>
+  <form id="f">
+    <div class="row">
+      <select id="type" aria-label="Kind of post">
+        <option value="note">Note</option>
+        <option value="need">Need</option>
+        <option value="offer">Offer</option>
+        <option value="event">Event</option>
+        <option value="notice">Notice</option>
+      </select>
+      <span id="whenbox" hidden>
+        <input type="date" id="date" aria-label="Event date">
+        <input type="time" id="time" aria-label="Event time (optional)">
+      </span>
+    </div>
+    <!-- maxlength is a convenience for honest visitors; the real limit
+         is enforced by the server -->
+    <textarea id="t" maxlength="280" rows="3" placeholder="Say something (280 characters)"></textarea>
+    <div class="row">
+      <button>Post</button>
+      <a class="note" href="/map/?pin=1">or pin a post on the map</a>
+      <span id="msg" class="note"></span>
+    </div>
+  </form>
+
+  <div id="filters">
+    <button data-type="all" aria-pressed="true">All</button>
+    <button data-type="need">Needs</button>
+    <button data-type="offer">Offers</button>
+    <button data-type="event">Events</button>
+    <button data-type="notice">Notices</button>
+    <button data-type="note">Notes</button>
+  </div>
+  <button id="newbar" hidden>New posts: show them</button>
+  <ul id="posts"></ul>
+
+  <!-- Open moderation: every action is listed here for anyone to check. -->
+  <details>
+    <summary>Moderation log</summary>
+    <p class="note">Posts and replies with 3 flags are folded, never deleted
+      automatically. Check-ins with 3 flags are hidden. Files with 3 flags
+      are withdrawn from media. Uploads and USB updates appear here too.</p>
+    <ul id="log"></ul>
+  </details>
+
+  <script>
+    const PLACEHOLDER = {
+      note: 'Say something (280 characters)',
+      need: 'What do you need? (a charger, a ride, a hand moving boxes...)',
+      offer: 'What can you offer? (spare food, a skill, a seat in a car...)',
+      event: 'What is happening, and where?',
+      notice: 'Something everyone should know'
+    };
+    let posts = [];                // the latest list from the server
+    let filter = 'all';            // which kind of post is showing
+    let shown = new Set();         // ids drawn last time, to mark what's new
+    let firstDraw = true;
+    let offset = 0;                // node clock minus phone clock
+
+    // ---- Time, by the node's clock ----
+    // The node may have no internet to set its clock, so ages are worked
+    // out against the time it reports (X-Now), not the phone's own clock.
+    function nodeNow() { return Date.now() + offset; }
+    function ago(iso) {
+      const s = Math.max(0, (nodeNow() - Date.parse(iso)) / 1000);
+      if (s < 60) return 'just now';
+      if (s < 3600) return Math.floor(s / 60) + ' min ago';
+      if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+      return Math.floor(s / 86400) + ' d ago';
+    }
+    // An event's date as written by its poster: "2026-12-24T18:30"
+    function eventDate(when) {
+      const [d, t] = when.split('T');
+      const [y, m, day] = d.split('-').map(Number);
+      const label = new Date(y, m - 1, day).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      return t ? label + ', ' + t : label;
+    }
+    function today() {                 // the phone's date, YYYY-MM-DD
+      const n = new Date();
+      return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0');
+    }
+
+    // ---- Small building blocks (all text goes in as textContent, never
+    // innerHTML, so a post can't run code on anyone's phone: XSS) ----
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+    function flagButton(url, after) {
+      const b = el('button', 'small', 'flag');
+      b.type = 'button';
+      b.onclick = async () => {
+        const res = await fetch(url, { method: 'POST' });
+        b.textContent = res.ok ? 'flagged' : 'error';
+        b.disabled = true;
+        after();
+      };
+      return b;
+    }
+    // Folded things stay readable, one tap away. Nothing is lost.
+    function folded(content) {
+      const d = el('details', 'folded');
+      d.append(el('summary', '', 'Folded by the community. Show anyway'), content);
+      return d;
+    }
+    async function postJSON(url, data) {
+      return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    }
+
+    // ---- Posts ----
+    async function fetchPosts() {
+      const res = await fetch('/board/api/posts');
+      const now = res.headers.get('X-Now');
+      if (now) offset = Date.parse(now) - Date.now();
+      return res.json();
+    }
+
+    function drawPost(p) {
+      const li = el('li');
+      li.id = 'post-' + p.id;                        // the map links here
+      const type = p.type || 'note';
+      const head = el('div');
+      head.append(el('span', 'badge ' + type, type), el('span', 'meta', ago(p.at)));
+      if (!firstDraw && !shown.has(p.id)) head.append(el('span', 'new', 'new'));
+      const body = el('div');
+      body.append(el('span', '', p.text));
+      if (p.when) body.append(el('div', 'meta', 'When: ' + eventDate(p.when)));
+      if (p.place) {
+        const a = el('a', 'meta', 'See it on the map');
+        a.href = '/map/?post=' + p.id;
+        body.append(el('div'), a);
+      }
+      if (p.hidden) { li.append(head, folded(body)); return li; }
+
+      body.append(flagButton('/board/api/posts/' + p.id + '/flag', refresh));
+      li.append(head, body);
+
+      // Replies: one level, oldest first, each with its own flag
+      const replies = el('ul', 'replies');
+      for (const r of p.replies || []) {
+        const rl = el('li');
+        const line = el('span');
+        line.append(el('span', '', r.text), el('span', 'meta', '  ' + ago(r.at)));
+        if (r.hidden) rl.append(folded(line));
+        else rl.append(line, flagButton('/board/api/posts/' + p.id + '/replies/' + r.id + '/flag', refresh));
+        replies.append(rl);
+      }
+      const open = el('button', 'small', 'reply');
+      open.type = 'button';
+      open.style.marginLeft = '0';
+      open.onclick = () => {
+        open.hidden = true;
+        const f = el('form', 'row');
+        const input = el('input', 'wide');
+        input.maxLength = 280; input.placeholder = 'Reply (280 characters)'; input.required = true;
+        const send = el('button', '', 'Send');
+        const msg = el('span', 'note');
+        f.append(input, send, msg);
+        f.onsubmit = async (e) => {
+          e.preventDefault();
+          const res = await postJSON('/board/api/posts/' + p.id + '/replies', { text: input.value });
+          if (res.ok) refresh(true); else msg.textContent = await res.text();
+        };
+        replies.append(f);
+        input.focus();
+      };
+      li.append(replies, open);
+      return li;
+    }
+
+    function draw() {
+      const ul = document.getElementById('posts');
+      ul.replaceChildren();
+      const list = posts.filter(p => filter === 'all' || (p.type || 'note') === filter);
+      for (const p of list) ul.append(drawPost(p));
+      if (!list.length) ul.append(el('li', 'note', filter === 'all' ? 'No posts yet. Be the first.' : 'Nothing of this kind yet.'));
+      shown = new Set(posts.map(p => p.id));
+      firstDraw = false;
+      document.getElementById('newbar').hidden = true;
+
+      // Coming up: events from today on, soonest first, five at most
+      const soon = posts.filter(p => p.type === 'event' && p.when && !p.hidden && p.when.slice(0, 10) >= today())
+                        .sort((a, b) => a.when.localeCompare(b.when)).slice(0, 5);
+      const ev = document.getElementById('events');
+      ev.replaceChildren();
+      for (const p of soon) {
+        const li = el('li');
+        const a = el('a', '', p.text);
+        a.href = '#post-' + p.id;
+        li.append(el('strong', '', eventDate(p.when) + ': '), a);
+        ev.append(li);
+      }
+      document.getElementById('upcoming').hidden = !soon.length;
+    }
+
+    // A fingerprint of the board, to notice changes without redrawing
+    function stamp(list) {
+      return list.map(p => p.id + ':' + (p.replies || []).length + ':' + (p.hidden ? 1 : 0)).join(',');
+    }
+
+    // force = redraw now (after the visitor's own post or flag)
+    async function refresh(force) {
+      const fresh = await fetchPosts();
+      const changed = stamp(fresh) !== stamp(posts);
+      posts = fresh;
+      // Someone typing a reply keeps their place; a bar offers the update
+      const busy = document.activeElement && document.getElementById('posts').contains(document.activeElement);
+      if (force === true || (changed && !busy)) draw();
+      else if (changed) document.getElementById('newbar').hidden = false;
+      loadCheckins();
+      loadLog();
+    }
+
+    // ---- Check-ins ----
+    async function loadCheckins() {
+      const res = await fetch('/board/api/checkins');
+      const list = await res.json();
+      const ul = document.getElementById('checkins');
+      ul.replaceChildren();
+      for (const c of list) {
+        const li = el('li');
+        li.append(el('strong', '', c.name), el('span', '', ': ' + c.status), el('span', 'meta', '  ' + ago(c.at)),
+                  flagButton('/board/api/checkins/' + c.id + '/flag', loadCheckins));
+        ul.append(li);
+      }
+      if (!list.length) ul.append(el('li', 'note', 'No check-ins in the last 3 days.'));
+    }
+    document.getElementById('cf').onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await postJSON('/board/api/checkins', {
+        name: document.getElementById('cname').value,
+        status: document.getElementById('cstatus').value
+      });
+      document.getElementById('cmsg').textContent = res.ok ? 'Checked in.' : await res.text();
+      if (res.ok) { document.getElementById('cstatus').value = ''; loadCheckins(); }
+    };
+
+    // ---- The public moderation log ----
+    async function loadLog() {
+      const res = await fetch('/board/api/log');
+      const entries = await res.json();
+      const ul = document.getElementById('log');
+      ul.replaceChildren();
+      for (const e of entries) {
+        // Entries are about a file, a reply, a post, a check-in, or the node
+        const what = e.file ? 'file ' + e.file
+                   : e.replyId ? 'reply on post ' + e.postId
+                   : e.postId ? 'post ' + e.postId
+                   : e.checkinId ? 'check-in'
+                   : 'node';
+        ul.append(el('li', '', e.at.slice(0, 16).replace('T', ' ') + ': ' + what + ' ' + e.action + ' (' + e.reason + ')'));
+      }
+      if (!entries.length) ul.append(el('li', '', 'No moderation actions yet.'));
+    }
+
+    // ---- The post form ----
+    const typeBox = document.getElementById('type');
+    typeBox.onchange = () => {
+      document.getElementById('whenbox').hidden = typeBox.value !== 'event';
+      document.getElementById('t').placeholder = PLACEHOLDER[typeBox.value];
+    };
+    document.getElementById('f').onsubmit = async (e) => {
+      e.preventDefault();
+      const t = document.getElementById('t');
+      const data = { text: t.value, type: typeBox.value };
+      if (typeBox.value === 'event') {
+        const d = document.getElementById('date').value, tm = document.getElementById('time').value;
+        data.when = d ? d + (tm ? 'T' + tm : '') : '';
+      }
+      const res = await postJSON('/board/api/posts', data);
+      // Show "Posted." or the server's reason for refusing
+      document.getElementById('msg').textContent = res.ok ? 'Posted.' : await res.text();
+      if (res.ok) { t.value = ''; refresh(true); }
+    };
+
+    // ---- Filters and the "new posts" bar ----
+    for (const b of document.querySelectorAll('#filters button')) {
+      b.onclick = () => {
+        filter = b.dataset.type;
+        for (const o of document.querySelectorAll('#filters button')) o.setAttribute('aria-pressed', o === b);
+        draw();
+      };
+    }
+    document.getElementById('newbar').onclick = draw;
+
+    refresh(true);                         // draw everything when the page opens
+    setInterval(refresh, 30 * 1000);       // then check for news every 30 s
+  </script>
+</main>
+</body>
+</html>

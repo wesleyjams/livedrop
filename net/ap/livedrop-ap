@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# livedrop-ap: use this machine's own Wi-Fi card as the livedrop network.
+#   livedrop-ap on       become the access point (drops any home Wi-Fi)
+#   livedrop-ap off      stop, and return to home Wi-Fi if one is set up
+#   livedrop-ap status
+# One radio is either a client of someone's Wi-Fi or an access point,
+# not both (most cards), so 'on' and 'off' swap its role.
+set -euo pipefail
+. /etc/default/livedrop                 # IFACE and NODE_IP, from install.sh
+IF="${IFACE:?}"; IP="${NODE_IP:?}"
+case "${1:-status}" in
+on)
+  rfkill unblock wlan 2>/dev/null || true           # some boards start with Wi-Fi blocked
+  systemctl stop "netplan-wpa-$IF.service" 2>/dev/null || true   # stop being a client
+  ip link set "$IF" down; ip addr flush dev "$IF"; ip link set "$IF" up
+  ip addr add "$IP/24" dev "$IF"
+  hostapd -B -P /run/livedrop-hostapd.pid /etc/hostapd/livedrop.conf
+  # DHCP + wildcard DNS run ONLY while the access point is up. Otherwise
+  # dnsmasq would answer on whatever network this card had joined, such
+  # as a home Wi-Fi, and break it.
+  systemctl start dnsmasq
+  echo "livedrop Wi-Fi is on: $IF at $IP";;
+off)
+  systemctl stop dnsmasq || true
+  [ -f /run/livedrop-hostapd.pid ] && kill "$(cat /run/livedrop-hostapd.pid)" 2>/dev/null || true
+  ip addr flush dev "$IF" || true
+  netplan apply || true                 # rejoin home Wi-Fi, if configured
+  echo "livedrop Wi-Fi is off";;
+status)
+  pgrep -a hostapd || echo "access point not running"
+  ip -br addr show "$IF";;
+*) echo "usage: livedrop-ap on|off|status"; exit 1;;
+esac

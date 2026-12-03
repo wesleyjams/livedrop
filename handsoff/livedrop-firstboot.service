@@ -1,0 +1,15 @@
+# Runs the livedrop installer once, on the first boot after a hands-off
+# install. The marker file stops it running again.
+[Unit]
+Description=livedrop first-boot setup
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/livedrop/installed
+
+[Service]
+Type=oneshot
+Environment=ASSUME_DEFAULTS=1
+ExecStart=/bin/bash -c 'bash /opt/livedrop-kit/scripts/install.sh > /var/log/livedrop-install.log 2>&1 && mkdir -p /var/lib/livedrop && touch /var/lib/livedrop/installed'
+
+[Install]
+WantedBy=multi-user.target
